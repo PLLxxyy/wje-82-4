@@ -11,6 +11,9 @@ function Profile({ currentUser }) {
   const [concerts, setConcerts] = useState([]);
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [followList, setFollowList] = useState([]);
+  const [followListType, setFollowListType] = useState(null);
+  const [followListLoading, setFollowListLoading] = useState(false);
   const isOwnProfile = currentUser && currentUser.id === parseInt(id);
 
   useEffect(() => {
@@ -28,7 +31,58 @@ function Profile({ currentUser }) {
       }
     };
     fetchUserProfile();
+    setFollowListType(null);
   }, [id]);
+
+  const handleFollow = async () => {
+    try {
+      const res = await api.post(`/users/${id}/follow`);
+      setUser({
+        ...user,
+        is_followed: res.data.followed,
+        follower_count: res.data.followerCount
+      });
+    } catch (error) {
+      console.error('关注操作失败:', error);
+    }
+  };
+
+  const handleShowFollowList = async (type) => {
+    if (followListType === type) {
+      setFollowListType(null);
+      setFollowList([]);
+      return;
+    }
+    setFollowListType(type);
+    setFollowListLoading(true);
+    try {
+      const endpoint = type === 'following' ? `/users/${id}/following` : `/users/${id}/followers`;
+      const res = await api.get(endpoint);
+      setFollowList(res.data);
+    } catch (error) {
+      console.error('获取列表失败:', error);
+    } finally {
+      setFollowListLoading(false);
+    }
+  };
+
+  const handleFollowInList = async (userId) => {
+    try {
+      const res = await api.post(`/users/${userId}/follow`);
+      setFollowList(followList.map(u =>
+        u.id === userId
+          ? { ...u, is_followed: res.data.followed, follower_count: res.data.followerCount }
+          : u
+      ));
+      if (res.data.followed) {
+        setUser({ ...user, following_count: (user.following_count || 0) + 1 });
+      } else {
+        setUser({ ...user, following_count: Math.max(0, (user.following_count || 0) - 1) });
+      }
+    } catch (error) {
+      console.error('关注操作失败:', error);
+    }
+  };
 
   const formatDate = (dateString) => {
     const date = new Date(dateString);
@@ -74,8 +128,22 @@ function Profile({ currentUser }) {
           <h2>{user.nickname}</h2>
           <p>📍 {user.city || '未设置城市'}</p>
           <p>{user.bio || '这个人很懒，什么都没写'}</p>
+          <div className="profile-follow-stats">
+            <span
+              className={`follow-stat ${followListType === 'following' ? 'active' : ''}`}
+              onClick={() => handleShowFollowList('following')}
+            >
+              <strong>{user.following_count || 0}</strong> 关注
+            </span>
+            <span
+              className={`follow-stat ${followListType === 'followers' ? 'active' : ''}`}
+              onClick={() => handleShowFollowList('followers')}
+            >
+              <strong>{user.follower_count || 0}</strong> 粉丝
+            </span>
+          </div>
         </div>
-        {isOwnProfile && (
+        {isOwnProfile ? (
           <div style={{ display: 'flex', gap: '10px' }}>
             <button className="btn btn-outline btn-sm" onClick={() => navigate('/edit-profile')}>
               编辑资料
@@ -84,8 +152,67 @@ function Profile({ currentUser }) {
               添加演唱会记录
             </button>
           </div>
+        ) : (
+          <div style={{ display: 'flex', gap: '10px' }}>
+            <button
+              className={`btn btn-sm ${user.is_followed ? 'btn-secondary' : 'btn-primary'}`}
+              onClick={handleFollow}
+              style={{ minWidth: '80px' }}
+            >
+              {user.is_followed ? '已关注' : '+ 关注'}
+            </button>
+            <button className="btn btn-outline-dark btn-sm" onClick={() => navigate(`/messages/${id}`)}>
+              💬 私信
+            </button>
+          </div>
         )}
       </div>
+
+      {followListType && (
+        <div className="profile-section follow-list-section">
+          <div className="follow-list-header">
+            <h3>{followListType === 'following' ? '关注列表' : '粉丝列表'}</h3>
+            <button className="follow-list-close" onClick={() => { setFollowListType(null); setFollowList([]); }}>✕</button>
+          </div>
+          {followListLoading ? (
+            <div style={{ textAlign: 'center', padding: '20px', color: '#888' }}>加载中...</div>
+          ) : followList.length > 0 ? (
+            <div className="follow-list-grid">
+              {followList.map((u) => (
+                <div key={u.id} className="follow-list-item">
+                  <div
+                    className="avatar"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => { navigate(`/user/${u.id}`); }}
+                  >
+                    {u.avatar ? (
+                      <img src={u.avatar} alt="" className="avatar" />
+                    ) : (
+                      u.nickname?.charAt(0)
+                    )}
+                  </div>
+                  <div className="follow-list-info" onClick={() => navigate(`/user/${u.id}`)}>
+                    <div className="follow-list-name">{u.nickname}</div>
+                    <div className="follow-list-city">{u.city || ''}</div>
+                  </div>
+                  {currentUser && currentUser.id !== u.id && (
+                    <button
+                      className={`btn btn-sm ${u.is_followed ? 'btn-secondary' : 'btn-primary'}`}
+                      onClick={() => handleFollowInList(u.id)}
+                    >
+                      {u.is_followed ? '已关注' : '关注'}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div style={{ textAlign: 'center', padding: '20px', color: '#888' }}>
+              {followListType === 'following' ? '还没有关注任何人' : '还没有粉丝'}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="profile-section">
         <h3>🎵 追过的演唱会</h3>

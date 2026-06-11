@@ -99,7 +99,12 @@ export function transformTicketMessage(msg) {
 
 export function transformUserProfile(data) {
   return {
-    user: data.user,
+    user: {
+      ...data.user,
+      following_count: data.user.following_count,
+      follower_count: data.user.follower_count,
+      is_followed: !!data.user.is_followed
+    },
     concerts: data.concerts.map(c => ({
       ...c,
       artistName: c.artist_name,

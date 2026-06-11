@@ -241,9 +241,10 @@ app.get('/api/feed', authenticate, (req, res) => {
         OR p.user_id = ?
         OR p.user_id IN (SELECT user_id FROM user_artists WHERE artist_id IN 
           (SELECT artist_id FROM user_artists WHERE user_id = ?))
+        OR p.user_id IN (SELECT following_id FROM user_follows WHERE follower_id = ?)
       )
       ORDER BY p.created_at DESC LIMIT ? OFFSET ?
-    `, [userId, userId, userId, userId, userId, limit, offset]);
+    `, [userId, userId, userId, userId, userId, userId, limit, offset]);
 
     for (const post of posts) {
       post.images = dbAll('SELECT image_url FROM post_images WHERE post_id = ?', [post.id]);
@@ -442,14 +443,75 @@ app.get('/api/users/same-city', authenticate, (req, res) => {
     if (!user || !user.city) return res.json([]);
     
     const users = dbAll(`
-      SELECT u.*, 
+      SELECT u.id, u.nickname, u.avatar, u.city, u.bio,
         (SELECT GROUP_CONCAT(a.name, ', ') FROM user_artists ua 
-         JOIN artists a ON ua.artist_id = a.id WHERE ua.user_id = u.id) as artists
+         JOIN artists a ON ua.artist_id = a.id WHERE ua.user_id = u.id) as artists,
+        EXISTS(SELECT 1 FROM user_follows uf WHERE uf.follower_id = ? AND uf.following_id = u.id) as is_followed,
+        (SELECT COUNT(*) FROM user_follows uf WHERE uf.follower_id = u.id) as following_count,
+        (SELECT COUNT(*) FROM user_follows uf WHERE uf.following_id = u.id) as follower_count
       FROM users u
       WHERE u.city = ? AND u.id != ?
       ORDER BY u.last_login DESC
-    `, [user.city, userId]);
+    `, [userId, user.city, userId]);
     res.json(users);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/users/:id/follow', authenticate, (req, res) => {
+  try {
+    const followerId = req.user.id;
+    const followingId = parseInt(req.params.id);
+    if (followerId === followingId) {
+      return res.status(400).json({ error: '不能关注自己' });
+    }
+    const targetUser = dbGet('SELECT id FROM users WHERE id = ?', [followingId]);
+    if (!targetUser) {
+      return res.status(404).json({ error: '用户不存在' });
+    }
+    const existing = dbGet('SELECT id FROM user_follows WHERE follower_id = ? AND following_id = ?', [followerId, followingId]);
+    let followed;
+    if (existing) {
+      dbRun('DELETE FROM user_follows WHERE id = ?', [existing.id]);
+      followed = false;
+    } else {
+      dbRun('INSERT INTO user_follows (follower_id, following_id) VALUES (?, ?)', [followerId, followingId]);
+      followed = true;
+    }
+    const followerCount = dbGet('SELECT COUNT(*) as count FROM user_follows WHERE following_id = ?', [followingId]).count;
+    const followingCount = dbGet('SELECT COUNT(*) as count FROM user_follows WHERE follower_id = ?', [followingId]).count;
+    res.json({ followed, followerCount, followingCount });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/users/:id/following', (req, res) => {
+  try {
+    const userId = parseInt(req.params.id);
+    const following = dbAll(`
+      SELECT u.id, u.nickname, u.avatar, u.city, u.bio
+      FROM users u JOIN user_follows uf ON u.id = uf.following_id
+      WHERE uf.follower_id = ?
+      ORDER BY uf.created_at DESC
+    `, [userId]);
+    res.json(following);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/users/:id/followers', (req, res) => {
+  try {
+    const userId = parseInt(req.params.id);
+    const followers = dbAll(`
+      SELECT u.id, u.nickname, u.avatar, u.city, u.bio
+      FROM users u JOIN user_follows uf ON u.id = uf.follower_id
+      WHERE uf.following_id = ?
+      ORDER BY uf.created_at DESC
+    `, [userId]);
+    res.json(followers);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -458,11 +520,22 @@ app.get('/api/users/same-city', authenticate, (req, res) => {
 app.get('/api/users/:id', (req, res) => {
   try {
     const userId = req.params.id;
+    const currentUser = req.headers['authorization']
+      ? (() => { try { return jwt.verify(req.headers['authorization'].replace('Bearer ', ''), JWT_SECRET); } catch(e) { return null; } })()
+      : null;
+    const currentUserId = currentUser ? currentUser.id : null;
+
     const user = dbGet(`
       SELECT u.id, u.nickname, u.avatar, u.city, u.bio, u.created_at
       FROM users u WHERE u.id = ?
     `, [userId]);
     if (!user) return res.status(404).json({ error: '用户不存在' });
+
+    user.following_count = dbGet('SELECT COUNT(*) as count FROM user_follows WHERE follower_id = ?', [userId]).count;
+    user.follower_count = dbGet('SELECT COUNT(*) as count FROM user_follows WHERE following_id = ?', [userId]).count;
+    user.is_followed = currentUserId
+      ? !!dbGet('SELECT id FROM user_follows WHERE follower_id = ? AND following_id = ?', [currentUserId, userId])
+      : false;
     
     const concerts = dbAll(`
       SELECT c.*, a.name as artist_name FROM user_concerts uc
@@ -766,6 +839,15 @@ if (fs.existsSync(frontendDist)) {
 }
 
 initDatabase().then(() => {
+  db.run(`CREATE TABLE IF NOT EXISTS user_follows (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    follower_id INTEGER NOT NULL,
+    following_id INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(follower_id, following_id)
+  )`);
+  saveDb();
+
   app.listen(PORT, () => {
     console.log(`服务器运行在 http://localhost:${PORT}`);
   });
