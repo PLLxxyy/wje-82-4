@@ -12,7 +12,14 @@ function SameCityUsers({ user }) {
     const fetchSameCityUsers = async () => {
       try {
         const response = await api.get('/users/same-city');
-        setUsers(response.data.users || response.data || []);
+        const rawUsers = response.data.users || response.data || [];
+        const normalizedUsers = rawUsers.map(u => ({
+          ...u,
+          artists: u.artists
+            ? (Array.isArray(u.artists) ? u.artists : String(u.artists).split(', ').filter(Boolean))
+            : []
+        }));
+        setUsers(normalizedUsers);
       } catch (error) {
         console.error('获取同城用户失败:', error);
       } finally {

@@ -453,6 +453,15 @@ app.get('/api/users/same-city', authenticate, (req, res) => {
       WHERE u.city = ? AND u.id != ?
       ORDER BY u.last_login DESC
     `, [userId, user.city, userId]);
+
+    for (const u of users) {
+      if (u.artists && typeof u.artists === 'string') {
+        u.artists = u.artists.split(', ').filter(Boolean);
+      } else {
+        u.artists = [];
+      }
+    }
+
     res.json(users);
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -487,30 +496,34 @@ app.post('/api/users/:id/follow', authenticate, (req, res) => {
   }
 });
 
-app.get('/api/users/:id/following', (req, res) => {
+app.get('/api/users/:id/following', authenticate, (req, res) => {
   try {
     const userId = parseInt(req.params.id);
+    const currentUserId = req.user.id;
     const following = dbAll(`
-      SELECT u.id, u.nickname, u.avatar, u.city, u.bio
+      SELECT u.id, u.nickname, u.avatar, u.city, u.bio,
+        EXISTS(SELECT 1 FROM user_follows uf2 WHERE uf2.follower_id = ? AND uf2.following_id = u.id) as is_followed
       FROM users u JOIN user_follows uf ON u.id = uf.following_id
       WHERE uf.follower_id = ?
       ORDER BY uf.created_at DESC
-    `, [userId]);
+    `, [currentUserId, userId]);
     res.json(following);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
-app.get('/api/users/:id/followers', (req, res) => {
+app.get('/api/users/:id/followers', authenticate, (req, res) => {
   try {
     const userId = parseInt(req.params.id);
+    const currentUserId = req.user.id;
     const followers = dbAll(`
-      SELECT u.id, u.nickname, u.avatar, u.city, u.bio
+      SELECT u.id, u.nickname, u.avatar, u.city, u.bio,
+        EXISTS(SELECT 1 FROM user_follows uf2 WHERE uf2.follower_id = ? AND uf2.following_id = u.id) as is_followed
       FROM users u JOIN user_follows uf ON u.id = uf.follower_id
       WHERE uf.following_id = ?
       ORDER BY uf.created_at DESC
-    `, [userId]);
+    `, [currentUserId, userId]);
     res.json(followers);
   } catch (e) {
     res.status(500).json({ error: e.message });
